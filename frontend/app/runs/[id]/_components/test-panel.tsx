@@ -34,7 +34,7 @@ export function TestPanel({
 
   return (
     <div className="space-y-2">
-      {testRuns.map((run) => {
+      {testRuns.map((run, index) => {
         const isNewest = run.seq === newestSeq;
         return (
           <details
@@ -49,7 +49,7 @@ export function TestPanel({
                 ) : (
                   <XCircleIcon className="size-4 shrink-0 text-destructive" aria-hidden="true" />
                 )}
-                <span>Attempt {run.attempt}</span>
+                <span>Test run {index + 1}</span>
               </div>
               <Badge variant={run.passed ? 'secondary' : 'destructive'}>
                 {run.passed ? 'Passed' : 'Failed'}
