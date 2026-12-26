@@ -87,7 +87,7 @@ export function RunView(props: { readonly runId: string }): ReactElement {
           <AlertDescription>{message}</AlertDescription>
         </Alert>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" render={<Link href="/" />}>
+          <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/" />}>
             <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
             Back to home
           </Button>
@@ -106,7 +106,7 @@ export function RunView(props: { readonly runId: string }): ReactElement {
     return (
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">Run not found.</p>
-        <Button variant="outline" size="sm" render={<Link href="/" />}>
+        <Button variant="outline" size="sm" nativeButton={false} render={<Link href="/" />}>
           <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
           Back to home
         </Button>
@@ -127,7 +127,7 @@ export function RunView(props: { readonly runId: string }): ReactElement {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <Button variant="ghost" size="sm" render={<Link href="/" />} className="-ml-2">
+          <Button variant="ghost" size="sm" nativeButton={false} render={<Link href="/" />} className="-ml-2">
             <ArrowLeft className="mr-1 h-3.5 w-3.5" />
             Runs
           </Button>
