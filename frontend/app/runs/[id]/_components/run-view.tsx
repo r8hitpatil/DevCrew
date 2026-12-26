@@ -36,7 +36,7 @@ export function RunView(props: { readonly runId: string }): ReactElement {
     },
   });
 
-  useRunStream(runId, runQuery.isSuccess);
+  useRunStream(runId, runQuery.data !== undefined);
 
   const live = useRunStore((state) => state.live);
   const connection = useRunStore((state) => state.connection);
@@ -48,7 +48,7 @@ export function RunView(props: { readonly runId: string }): ReactElement {
   const prevRefetchKey = useRef<string>('');
 
   useEffect(() => {
-    if (!isCurrentLive || !runQuery.isSuccess) {
+    if (!isCurrentLive) {
       return;
     }
     const key = `${liveStatus ?? ''}:${liveTestRunCount}`;
@@ -60,7 +60,7 @@ export function RunView(props: { readonly runId: string }): ReactElement {
       prevRefetchKey.current = key;
       void queryClient.invalidateQueries({ queryKey: ['run', runId] });
     }
-  }, [isCurrentLive, liveStatus, liveTestRunCount, queryClient, runId, runQuery.isSuccess]);
+  }, [isCurrentLive, liveStatus, liveTestRunCount, queryClient, runId]);
 
   if (runQuery.isLoading) {
     return (
@@ -75,7 +75,7 @@ export function RunView(props: { readonly runId: string }): ReactElement {
     );
   }
 
-  if (runQuery.isError) {
+  if (runQuery.isError && runQuery.data === undefined) {
     const isNotFound = runQuery.error instanceof ApiError && runQuery.error.status === 404;
     const message =
       runQuery.error instanceof Error ? runQuery.error.message : 'Failed to load run.';
