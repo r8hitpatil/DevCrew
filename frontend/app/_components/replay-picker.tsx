@@ -1,7 +1,7 @@
 'use client';
 
 import type { RunSummary } from '@/lib/types';
-import { formatTime, statusLabel } from '@/lib/run/format';
+import { formatDateTime, statusLabel } from '@/lib/run/format';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -20,7 +20,7 @@ export interface ReplayPickerProps {
 
 function formatRunOption(run: RunSummary): string {
   const failedLabel = `${run.failedTestRuns} failed`;
-  return `${formatTime(run.createdAt)} · ${statusLabel(run.status)} · ${failedLabel}`;
+  return `${formatDateTime(run.createdAt)} · ${statusLabel(run.status)} · ${failedLabel}`;
 }
 
 export function ReplayPicker({

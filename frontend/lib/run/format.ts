@@ -46,6 +46,23 @@ export function formatTime(iso: string): string {
   });
 }
 
+export function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  const dayMonth = date.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+  });
+  const time = date.toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  return `${dayMonth}, ${time}`;
+}
+
 function stripCodeFence(raw: string): string {
   const trimmed = raw.trim();
   const match = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);

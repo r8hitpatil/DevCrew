@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { formatAgentSummary, formatTime, roleLabel, statusLabel } from './format';
+import { formatAgentSummary, formatDateTime, formatTime, roleLabel, statusLabel } from './format';
 
 describe('format helpers', () => {
   it('maps agent roles and statuses to readable labels', () => {
@@ -15,6 +15,12 @@ describe('format helpers', () => {
     const formatted = formatTime('2026-01-01T12:34:56.000Z');
     assert.match(formatted, /\d{2}:\d{2}:\d{2}/);
     assert.equal(formatTime('not-a-date'), 'not-a-date');
+  });
+
+  it('formats date and time with day, short month, and HH:mm', () => {
+    const formatted = formatDateTime('2026-01-05T12:34:56.000Z');
+    assert.match(formatted, /\d{1,2}\s+[A-Za-z]{3},\s+\d{2}:\d{2}/);
+    assert.equal(formatDateTime('not-a-date'), 'not-a-date');
   });
 
   it('formats agent summary JSON inside or outside code fences', () => {

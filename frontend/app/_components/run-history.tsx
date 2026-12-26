@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import type { RunSummary, Task } from '@/lib/types';
-import { formatTime, statusLabel } from '@/lib/run/format';
+import { formatDateTime, statusLabel } from '@/lib/run/format';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -113,7 +113,7 @@ export function RunHistory({
                     </div>
                     <div className="font-mono text-xs text-muted-foreground md:text-right">
                       <span className="font-sans md:hidden">Started: </span>
-                      {formatTime(run.createdAt)}
+                      {formatDateTime(run.createdAt)}
                     </div>
                   </Link>
                 </li>
