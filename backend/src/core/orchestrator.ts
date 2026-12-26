@@ -214,7 +214,32 @@ export class Orchestrator {
     };
   }
 
-  startRun(taskId: string, mode: RunMode): RunRecord {
+  private findReplaySource(taskId: string, sourceRunId?: string): RunRecord {
+    if (!sourceRunId) {
+      const latest = this.store.findLatestSavedLiveRun(taskId);
+      if (!latest) {
+        throw new Error(`No saved live run available to replay for task: ${taskId}`);
+      }
+      return latest;
+    }
+
+    const sourceRun = this.store.getRun(sourceRunId);
+    if (!sourceRun) {
+      throw new Error(`Run not found: ${sourceRunId}`);
+    }
+    if (sourceRun.taskId !== taskId) {
+      throw new Error(`Run ${sourceRunId} does not belong to task ${taskId}`);
+    }
+    if (sourceRun.mode !== 'live') {
+      throw new Error(`Run ${sourceRunId} is not a live run and cannot be replayed`);
+    }
+    if (sourceRun.status !== 'awaiting_approval' && sourceRun.status !== 'merged') {
+      throw new Error(`Run ${sourceRunId} cannot be replayed in status "${sourceRun.status}"`);
+    }
+    return sourceRun;
+  }
+
+  startRun(taskId: string, mode: RunMode, sourceRunId?: string): RunRecord {
     const task = findTask(this.config.demoTasksDir, taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
@@ -223,10 +248,7 @@ export class Orchestrator {
     const runId = crypto.randomUUID().slice(0, 8);
 
     if (mode === 'replay') {
-      const sourceRun = this.store.findLatestSavedLiveRun(taskId);
-      if (!sourceRun) {
-        throw new Error(`No saved live run available to replay for task: ${taskId}`);
-      }
+      const sourceRun = this.findReplaySource(taskId, sourceRunId);
       const record = this.store.createRun({
         id: runId,
         taskId,
