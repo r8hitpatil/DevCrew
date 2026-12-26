@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
+import { NewTaskDialog } from './new-task-dialog';
 import { ReplayPicker } from './replay-picker';
 import { RunHistory } from './run-history';
 
@@ -82,6 +83,12 @@ export function HomeView(): React.ReactElement {
     !startMutation.isPending &&
     (mode === 'live' || selectedSourceRunId !== '');
 
+  function selectTask(taskId: string): void {
+    setChosenTaskId(taskId);
+    setChosenSourceRunId(null);
+    startMutation.reset();
+  }
+
   function handleStart(): void {
     if (!selectedTask || !canStart) {
       return;
@@ -96,13 +103,16 @@ export function HomeView(): React.ReactElement {
   return (
     <div className="space-y-8">
       <section aria-labelledby="tasks-heading" className="space-y-4">
-        <div className="flex flex-col gap-1">
-          <h1 id="tasks-heading" className="text-lg font-medium tracking-tight">
-            Tasks
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Choose a task and start a live run or replay a saved run.
-          </p>
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <h1 id="tasks-heading" className="text-lg font-medium tracking-tight">
+              Tasks
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Choose a task and start a live run or replay a saved run.
+            </p>
+          </div>
+          <NewTaskDialog onCreated={(task) => selectTask(task.id)} />
         </div>
 
         {tasksQuery.isLoading ? (
@@ -124,7 +134,7 @@ export function HomeView(): React.ReactElement {
           </div>
         ) : tasks.length === 0 ? (
           <div className="rounded-lg border border-border bg-card p-6 text-sm text-muted-foreground">
-            No tasks available.
+            No tasks yet. Create one with New task.
           </div>
         ) : (
           <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
@@ -135,11 +145,7 @@ export function HomeView(): React.ReactElement {
                   <button
                     key={task.id}
                     type="button"
-                    onClick={() => {
-                      setChosenTaskId(task.id);
-                      setChosenSourceRunId(null);
-                      startMutation.reset();
-                    }}
+                    onClick={() => selectTask(task.id)}
                     aria-pressed={isSelected}
                     className={`rounded-md px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                       isSelected
