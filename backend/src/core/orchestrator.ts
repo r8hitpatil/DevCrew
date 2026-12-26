@@ -239,6 +239,15 @@ export class Orchestrator {
     return sourceRun;
   }
 
+  // The model serves one agent at a time, so only one live run may work at once.
+  // Runs left unfinished by another process are ignored: they are not working here.
+  private assertNoWorkingLiveRun(): void {
+    const working = this.store.listIncompleteRuns().find((run) => this.activeRuns.has(run.id));
+    if (working) {
+      throw new Error(`Live run ${working.id} is still working. Wait for it to finish first.`);
+    }
+  }
+
   startRun(taskId: string, mode: RunMode, sourceRunId?: string): RunRecord {
     const task = findTask(this.config.demoTasksDir, taskId);
     if (!task) {
@@ -264,6 +273,8 @@ export class Orchestrator {
       this.activeRuns.set(runId, promise);
       return record;
     }
+
+    this.assertNoWorkingLiveRun();
 
     const workDir = `${this.config.runsDir}/${runId}`.replace(/\\/g, '/');
     const branchName = `run/${runId}`;
@@ -523,6 +534,7 @@ export class Orchestrator {
     if (!task) {
       throw new Error(`Task not found: ${run.taskId}`);
     }
+    this.assertNoWorkingLiveRun();
 
     const updated = this.store.updateRun(runId, {
       status: 'planning',

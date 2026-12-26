@@ -155,3 +155,73 @@ test('API serves tasks, runs live flow, replays events over SSE without duplicat
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('API refuses to start or reject into a second live run while one is still working', async () => {
+  const { root, config, store } = setupApiEnv();
+  const passed = { passed: true, exitCode: 0, output: 'all pass', timedOut: false, durationMs: 5 };
+  let gate: Promise<void> = Promise.resolve();
+  let openGate = (): void => {};
+  const runner: TestRunner = {
+    async runTests() {
+      await gate;
+      return passed;
+    },
+  };
+  const runReplies = [
+    { content: JSON.stringify({ plan: ['Implement slugify'] }) },
+    { content: 'no extra tests' },
+    { content: 'implemented' },
+    { content: JSON.stringify({ findings: [] }) },
+    { content: JSON.stringify({ findings: [] }) },
+    { content: JSON.stringify({ findings: [] }) },
+    { content: JSON.stringify({ summary: 'clean' }) },
+  ];
+  const llm = new FakeLlmClient([...runReplies, ...runReplies, ...runReplies]);
+  const orchestrator = new Orchestrator({ config, store, llm, testRunner: runner, replayDelayMs: 0 });
+  const app = await buildServer({ config, store, orchestrator });
+  const start = (mode: 'live' | 'replay') =>
+    app.inject({ method: 'POST', url: '/runs', payload: { taskId: 'slugify', mode } });
+
+  try {
+    const { runId: finishedId } = (await start('live')).json() as { runId: string };
+    await orchestrator.waitForRun(finishedId);
+
+    gate = new Promise((resolve) => {
+      openGate = resolve;
+    });
+    const { runId: workingId } = (await start('live')).json() as { runId: string };
+
+    const secondStart = await start('live');
+    assert.equal(secondStart.statusCode, 409);
+    assert.match((secondStart.json() as { error: string }).error, new RegExp(`${workingId}.*still working`));
+    assert.equal(store.listRuns().length, 2);
+    assert.equal(fs.readdirSync(config.runsDir).length, 2);
+
+    const rejectRes = await app.inject({
+      method: 'POST',
+      url: `/runs/${finishedId}/reject`,
+      payload: { comment: 'Handle underscores' },
+    });
+    assert.equal(rejectRes.statusCode, 409);
+    assert.equal(store.getRun(finishedId)?.status, 'awaiting_approval');
+    assert.equal(store.getRun(finishedId)?.round, 1);
+
+    // A replay calls no agents, so it stays allowed.
+    const replayRes = await start('replay');
+    assert.equal(replayRes.statusCode, 201);
+    await orchestrator.waitForRun((replayRes.json() as { runId: string }).runId);
+
+    openGate();
+    await orchestrator.waitForRun(workingId);
+    assert.equal(store.getRun(workingId)?.status, 'awaiting_approval');
+
+    const nextStart = await start('live');
+    assert.equal(nextStart.statusCode, 201);
+    await orchestrator.waitForRun((nextStart.json() as { runId: string }).runId);
+  } finally {
+    openGate();
+    await app.close();
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
