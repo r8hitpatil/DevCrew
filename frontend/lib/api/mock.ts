@@ -1,6 +1,8 @@
 import type {
   AgentRole,
+  CreateTaskBody,
   Finding,
+  JsonValue,
   RejectRunBody,
   Run,
   RunEvent,
@@ -12,61 +14,11 @@ import type {
 } from '../types';
 import { ApiError } from './client';
 import type { DevCrewApi, RunEventHandlers } from './events';
+import { buildRoundSteps, SCENARIOS, SLUGIFY_SPEC, type ScenarioRound } from './scenarios';
 
-const MOCK_TASKS: readonly Task[] = [
-  {
-    id: 'slugify',
-    title: 'Add slugify helper',
-    spec: 'Create a slugify(input: string): string helper that trims whitespace, lowercases text, replaces non-alphanumeric runs with single hyphens, and removes leading or trailing hyphens. Add unit tests covering normal input, punctuation, repeated spaces, and empty strings.',
-  },
-];
+const INITIAL_TASKS: readonly Task[] = [{ id: 'slugify', title: 'Slugify', spec: SLUGIFY_SPEC }];
 
-const MOCK_DIFF = [
-  'diff --git a/src/slugify.js b/src/slugify.js',
-  'new file mode 100644',
-  'index 0000000..a1b2c3d',
-  '--- /dev/null',
-  '+++ b/src/slugify.js',
-  '@@ -0,0 +1,8 @@',
-  '+export function slugify(input) {',
-  '+  return String(input)',
-  '+    .trim()',
-  '+    .toLowerCase()',
-  '+    .replace(/[^a-z0-9]+/g, "-")',
-  '+    .replace(/^-+|-+$/g, "");',
-  '+}',
-  'diff --git a/tests/extra/slugify.test.js b/tests/extra/slugify.test.js',
-  'new file mode 100644',
-  'index 0000000..e4f5a6b',
-  '--- /dev/null',
-  '+++ b/tests/extra/slugify.test.js',
-  '@@ -0,0 +1,6 @@',
-  '+import assert from "node:assert/strict";',
-  '+import { slugify } from "../../src/slugify.js";',
-  '+',
-  '+assert.equal(slugify("  Hello, World!  "), "hello-world");',
-  '+assert.equal(slugify("already-slug"), "already-slug");',
-  '+assert.equal(slugify(""), "");',
-].join('\n');
-
-const MOCK_FINDINGS: readonly Finding[] = [
-  {
-    hunter: 'edge',
-    description: 'Non-ASCII accented characters are stripped instead of normalized.',
-    confirmed: true,
-  },
-  {
-    hunter: 'security',
-    description: 'Regex backtracking risk on very long strings (not reproducible).',
-    confirmed: false,
-  },
-];
-
-const MOCK_PLAN: readonly string[] = [
-  'Write unit tests for slugify edge cases',
-  'Implement slugify helper in src/slugify.js',
-  'Run test suite and review findings',
-];
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface MockRunState {
   id: string;
@@ -82,11 +34,66 @@ interface MockRunState {
   findings: readonly Finding[];
   events: RunEvent[];
   subscribers: Set<RunEventHandlers>;
-  timers: ReturnType<typeof setTimeout>[];
 }
 
 function nowIso(): string {
   return new Date().toISOString();
+}
+
+function createRunId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(4)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+function createRunState(taskId: string, mode: RunMode, createdAt: string): MockRunState {
+  return {
+    id: createRunId(),
+    taskId,
+    mode,
+    status: 'queued',
+    round: 1,
+    failedTestRuns: 0,
+    createdAt,
+    plan: [],
+    diff: '',
+    testOutput: '',
+    findings: [],
+    events: [],
+    subscribers: new Set(),
+  };
+}
+
+function toKebabCase(name: string): string {
+  return name
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1-$2')
+    .toLowerCase();
+}
+
+/** Builds the same spec text as the backend's create-task module. */
+function buildSpec(taskId: string, body: CreateTaskBody): string {
+  const { title, description, functionName, examples } = body;
+  const formatExample = (input: JsonValue, output: JsonValue): string =>
+    `- \`${functionName}(${JSON.stringify(input)})\` → \`${JSON.stringify(output)}\``;
+  return [
+    `# ${title}`,
+    '',
+    description,
+    '',
+    '## Requirements',
+    `- Implement \`${functionName}(input)\` in \`src/${taskId}.js\`.`,
+    '- Export it as a named ES module function.',
+    '',
+    '## Examples',
+    ...examples.map(({ input, output }) => formatExample(input, output)),
+    '',
+    '## Rules',
+    '- Only edit files inside `src/`.',
+    '- Do not add npm dependencies.',
+    '- Acceptance tests in `tests/acceptance/` are read-only and decide pass or fail.',
+    '',
+  ].join('\n');
 }
 
 function makeEvent(
@@ -110,6 +117,9 @@ function emitEvent(run: MockRunState, event: RunEvent, updateStatus = true): voi
   run.events.push(event);
   if (event.type === 'status.changed' && updateStatus) {
     run.status = event.data.status;
+    if (event.data.status === 'planning' || event.data.status === 'reviewing') {
+      run.findings = [];
+    }
   } else if (event.type === 'tests.finished') {
     run.testOutput = event.data.output;
     if (!event.data.passed) {
@@ -156,205 +166,103 @@ function toSummary(state: MockRunState): RunSummary {
 }
 
 function scheduleSteps(
-  run: MockRunState,
   steps: readonly { readonly delayMs: number; readonly action: () => void }[],
 ): void {
   let elapsed = 0;
   for (const step of steps) {
     elapsed += step.delayMs;
-    const timer = setTimeout(step.action, elapsed);
-    run.timers.push(timer);
+    setTimeout(step.action, elapsed);
   }
 }
 
-function createSavedRun(
-  id: string,
-  createdAt: string,
-  status: RunStatus,
-  includeFailure: boolean,
-): MockRunState {
-  const run: MockRunState = {
-    id,
-    taskId: 'slugify',
-    mode: 'live',
-    status,
-    round: 1,
-    failedTestRuns: includeFailure ? 1 : 0,
-    createdAt,
-    plan: MOCK_PLAN,
-    diff: MOCK_DIFF,
-    testOutput: 'PASS tests/acceptance/slugify.test.js (3 tests)',
-    findings: MOCK_FINDINGS,
-    events: [],
-    subscribers: new Set(),
-    timers: [],
+function getRound(run: MockRunState): ScenarioRound {
+  const rounds = SCENARIOS[run.taskId] ?? [];
+  const round = rounds[Math.min(run.round, rounds.length) - 1];
+  if (!round) {
+    throw new ApiError(409, `No scenario for task: ${run.taskId}`);
+  }
+  return round;
+}
+
+function applyStep(run: MockRunState, round: ScenarioRound, event: RunEvent): void {
+  if (event.type === 'agent.finished' && event.agent === 'lead_plan') {
+    run.plan = round.plan;
+  } else if (event.type === 'status.changed' && event.data.status === 'awaiting_approval') {
+    run.diff = round.diff;
+  }
+  emitEvent(run, event);
+}
+
+function scheduleRound(run: MockRunState): void {
+  const round = getRound(run);
+  scheduleSteps(
+    buildRoundSteps(run.taskId, round).map((step) => ({
+      delayMs: step.delayMs,
+      action: (): void => applyStep(run, round, makeEvent(run, step.type, step.agent, step.data)),
+    })),
+  );
+}
+
+/** Builds a finished run so history and replay have something to show. */
+function createSavedRun(taskId: string, startedAtMs: number): MockRunState {
+  const run = createRunState(taskId, 'live', new Date(startedAtMs).toISOString());
+  const round = getRound(run);
+  let elapsedMs = 0;
+  const add = (type: RunEvent['type'], agent: AgentRole | null, data: RunEvent['data']): void => {
+    const time = new Date(startedAtMs + elapsedMs).toISOString();
+    applyStep(run, round, { ...makeEvent(run, type, agent, data), time });
   };
 
-  run.events.push(
-    makeEvent(run, 'status.changed', null, { status: 'queued' }),
-    makeEvent(run, 'status.changed', null, { status: 'planning' }),
-    makeEvent(run, 'agent.started', 'lead_plan', { role: 'lead_plan' }),
-    makeEvent(run, 'agent.finished', 'lead_plan', {
-      summary: JSON.stringify({ plan: MOCK_PLAN }),
-      tokens: 180,
-      tokensPerSecond: 45,
-    }),
-    makeEvent(run, 'status.changed', null, { status: 'testing' }),
-  );
-
-  if (includeFailure) {
-    run.events.push(
-      makeEvent(run, 'status.changed', null, { status: 'coding' }),
-      makeEvent(run, 'agent.tool_called', 'coder', {
-        tool: 'write_file',
-        path: 'src/slugify.js',
-      }),
-      makeEvent(run, 'status.changed', null, { status: 'verifying' }),
-      makeEvent(run, 'tests.finished', null, {
-        passed: false,
-        output: 'FAIL expected "hello-world", received "hello--world"',
-        attempt: 1,
-      }),
-    );
+  add('status.changed', null, { status: 'queued' });
+  add('status.changed', null, { status: 'planning' });
+  for (const step of buildRoundSteps(taskId, round)) {
+    elapsedMs += step.delayMs;
+    add(step.type, step.agent, step.data);
   }
-
-  run.events.push(
-    makeEvent(run, 'status.changed', null, { status: 'coding' }),
-    makeEvent(run, 'agent.tool_called', 'coder', {
-      tool: 'write_file',
-      path: 'src/slugify.js',
-    }),
-    makeEvent(run, 'status.changed', null, { status: 'verifying' }),
-    makeEvent(run, 'tests.finished', null, {
-      passed: true,
-      output: 'PASS tests/acceptance/slugify.test.js (3 tests)',
-      attempt: includeFailure ? 2 : 1,
-    }),
-    makeEvent(run, 'status.changed', null, { status: 'reviewing' }),
-    makeEvent(run, 'finding.reported', 'hunter_edge', MOCK_FINDINGS[0]),
-    makeEvent(run, 'finding.reported', 'hunter_security', MOCK_FINDINGS[1]),
-    makeEvent(run, 'status.changed', null, { status: 'awaiting_approval' }),
-  );
-
-  if (status === 'merged') {
-    run.events.push(makeEvent(run, 'status.changed', null, { status: 'merged' }));
-  }
-
+  add('status.changed', null, { status: 'merged' });
   return run;
 }
 
 export function createMockApi(): DevCrewApi {
-  const olderRun = createSavedRun(
-    'mock-saved-1',
-    '2026-01-01T09:00:00.000Z',
-    'merged',
-    true,
-  );
-  const newerRun = createSavedRun(
-    'mock-saved-2',
-    '2026-01-02T10:30:00.000Z',
-    'awaiting_approval',
-    false,
-  );
+  const savedRun = createSavedRun('slugify', Date.now() - DAY_MS);
+  const runs = new Map<string, MockRunState>([[savedRun.id, savedRun]]);
+  let tasks = INITIAL_TASKS;
 
-  const runs = new Map<string, MockRunState>([
-    [olderRun.id, olderRun],
-    [newerRun.id, newerRun],
-  ]);
-
-  let nextId = 1;
-
-  function scheduleLiveRound(run: MockRunState, isRoundTwo: boolean): void {
-    scheduleSteps(run, [
-      {
-        delayMs: 250,
-        action: (): void => {
-          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'planning' }));
-          emitEvent(run, makeEvent(run, 'agent.started', 'lead_plan', { role: 'lead_plan' }));
-        },
-      },
-      {
-        delayMs: 400,
-        action: (): void => {
-          run.plan = MOCK_PLAN;
-          emitEvent(
-            run,
-            makeEvent(run, 'agent.finished', 'lead_plan', {
-              summary: JSON.stringify({ plan: MOCK_PLAN }),
-              tokens: 210,
-              tokensPerSecond: 52,
-            }),
-          );
-          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'testing' }));
-        },
-      },
-      {
-        delayMs: 500,
-        action: (): void => {
-          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'coding' }));
-          emitEvent(
-            run,
-            makeEvent(run, 'agent.tool_called', 'coder', {
-              tool: 'write_file',
-              path: 'src/slugify.js',
-            }),
-          );
-          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'verifying' }));
-          emitEvent(
-            run,
-            makeEvent(run, 'tests.finished', null, {
-              passed: false,
-              output: isRoundTwo
-                ? 'FAIL expected accented input to normalize'
-                : 'FAIL expected "hello-world", received "hello--world"',
-              attempt: 1,
-            }),
-          );
-        },
-      },
-      {
-        delayMs: 550,
-        action: (): void => {
-          run.diff = MOCK_DIFF;
-          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'coding' }));
-          emitEvent(
-            run,
-            makeEvent(run, 'agent.tool_called', 'coder', {
-              tool: 'write_file',
-              path: 'src/slugify.js',
-            }),
-          );
-          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'verifying' }));
-          emitEvent(
-            run,
-            makeEvent(run, 'tests.finished', null, {
-              passed: true,
-              output: 'PASS tests/acceptance/slugify.test.js (3 tests)',
-              attempt: 2,
-            }),
-          );
-        },
-      },
-      {
-        delayMs: 500,
-        action: (): void => {
-          run.findings = [];
-          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'reviewing' }));
-          emitEvent(run, makeEvent(run, 'finding.reported', 'hunter_edge', MOCK_FINDINGS[0]));
-          emitEvent(run, makeEvent(run, 'finding.reported', 'hunter_security', MOCK_FINDINGS[1]));
-          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'awaiting_approval' }));
-        },
-      },
-    ]);
+  function assertNoWorkingLiveRun(): void {
+    const working = [...runs.values()].find(
+      (run) =>
+        run.mode === 'live' &&
+        run.status !== 'awaiting_approval' &&
+        run.status !== 'merged' &&
+        run.status !== 'failed',
+    );
+    if (working) {
+      throw new ApiError(
+        409,
+        `Live run ${working.id} is still working. Wait for it to finish first.`,
+      );
+    }
   }
 
   return {
     async getTasks(): Promise<readonly Task[]> {
-      return MOCK_TASKS;
+      return tasks;
+    },
+
+    async createTask(body: CreateTaskBody): Promise<Task> {
+      const id = toKebabCase(body.functionName);
+      if (tasks.some((task) => task.id === id)) {
+        throw new ApiError(409, `Task already exists: ${id}`);
+      }
+      const title = body.title.trim();
+      const description = body.description.trim();
+      const task: Task = { id, title, spec: buildSpec(id, { ...body, title, description }) };
+      tasks = [...tasks, task].sort((a, b) => a.id.localeCompare(b.id));
+      return task;
     },
 
     async startRun(body: StartRunBody): Promise<{ readonly runId: string }> {
-      if (body.taskId !== 'slugify') {
+      if (!tasks.some((task) => task.id === body.taskId)) {
         throw new ApiError(404, `Task not found: ${body.taskId}`);
       }
 
@@ -389,29 +297,12 @@ export function createMockApi(): DevCrewApi {
           throw new ApiError(409, `Run ${source.id} cannot be replayed`);
         }
 
-        const id = `mock-replay-${nextId++}`;
-        const replayRun: MockRunState = {
-          id,
-          taskId: body.taskId,
-          mode: 'replay',
-          status: 'queued',
-          round: 1,
-          failedTestRuns: 0,
-          createdAt: nowIso(),
-          plan: [],
-          diff: '',
-          testOutput: '',
-          findings: [],
-          events: [],
-          subscribers: new Set(),
-          timers: [],
-        };
-        runs.set(id, replayRun);
+        const replayRun = createRunState(body.taskId, 'replay', nowIso());
+        runs.set(replayRun.id, replayRun);
 
         const sourceEvents = source.events;
 
         scheduleSteps(
-          replayRun,
           sourceEvents.map((sourceEvent, index) => ({
             delayMs: index === 0 ? 150 : 280,
             action: (): void => {
@@ -432,30 +323,17 @@ export function createMockApi(): DevCrewApi {
           })),
         );
 
-        return { runId: id };
+        return { runId: replayRun.id };
       }
 
-      const id = `mock-live-${nextId++}`;
-      const liveRun: MockRunState = {
-        id,
-        taskId: body.taskId,
-        mode: 'live',
-        status: 'queued',
-        round: 1,
-        failedTestRuns: 0,
-        createdAt: nowIso(),
-        plan: [],
-        diff: '',
-        testOutput: '',
-        findings: [],
-        events: [],
-        subscribers: new Set(),
-        timers: [],
-      };
-      runs.set(id, liveRun);
+      assertNoWorkingLiveRun();
+      const liveRun = createRunState(body.taskId, 'live', nowIso());
+      getRound(liveRun);
+      runs.set(liveRun.id, liveRun);
       emitEvent(liveRun, makeEvent(liveRun, 'status.changed', null, { status: 'queued' }));
-      scheduleLiveRound(liveRun, false);
-      return { runId: id };
+      emitEvent(liveRun, makeEvent(liveRun, 'status.changed', null, { status: 'planning' }));
+      scheduleRound(liveRun);
+      return { runId: liveRun.id };
     },
 
     async listRuns(): Promise<readonly RunSummary[]> {
@@ -496,9 +374,10 @@ export function createMockApi(): DevCrewApi {
       if (body.comment.trim() === '') {
         throw new ApiError(400, 'Rejection comment is required');
       }
+      assertNoWorkingLiveRun();
       run.round += 1;
       emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'planning' }));
-      scheduleLiveRound(run, true);
+      scheduleRound(run);
       return { status: 'planning' };
     },
 

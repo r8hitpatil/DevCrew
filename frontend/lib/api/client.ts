@@ -1,4 +1,5 @@
 import type {
+  CreateTaskBody,
   RejectRunBody,
   Run,
   RunEvent,
@@ -85,6 +86,9 @@ export function createHttpApi(baseUrl: string = getBaseUrl()): DevCrewApi {
   return {
     getTasks(): Promise<readonly Task[]> {
       return requestJson<readonly Task[]>(baseUrl, '/tasks');
+    },
+    createTask(body: CreateTaskBody): Promise<Task> {
+      return requestJson<Task>(baseUrl, '/tasks', { method: 'POST', body });
     },
     startRun(body: StartRunBody): Promise<{ readonly runId: string }> {
       return requestJson<{ readonly runId: string }>(baseUrl, '/runs', {

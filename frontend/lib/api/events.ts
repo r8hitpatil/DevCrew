@@ -1,4 +1,5 @@
 import type {
+  CreateTaskBody,
   RejectRunBody,
   Run,
   RunEvent,
@@ -17,6 +18,7 @@ export interface RunEventHandlers {
 
 export interface DevCrewApi {
   getTasks(): Promise<readonly Task[]>;
+  createTask(body: CreateTaskBody): Promise<Task>;
   startRun(body: StartRunBody): Promise<{ readonly runId: string }>;
   listRuns(): Promise<readonly RunSummary[]>;
   getRun(id: string): Promise<Run>;
