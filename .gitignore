@@ -1,0 +1,26 @@
+# Local planning and rules
+COMMIT_RULE.md
+plan.md
+
+# Dependencies and build outputs
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Runtime artifacts and databases
+backend/runs/
+backend/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+
+# Environment and logs
+.env
+.env.*
+!.env.example
+*.log
+
+# OS and editor files
+.DS_Store
+Thumbs.db
