@@ -92,7 +92,7 @@ export function HomeView(): React.ReactElement {
   }
 
   return (
-    <main className="mx-auto w-full max-w-6xl space-y-8 px-4 py-6 sm:px-6">
+    <div className="space-y-8">
       <section aria-labelledby="tasks-heading" className="space-y-4">
         <div className="flex flex-col gap-1">
           <h1 id="tasks-heading" className="text-lg font-medium tracking-tight">
@@ -228,6 +228,6 @@ export function HomeView(): React.ReactElement {
           void runsQuery.refetch();
         }}
       />
-    </main>
+    </div>
   );
 }
