@@ -2,6 +2,7 @@ import cors from '@fastify/cors';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from '../config.js';
+import { createTask, createTaskBodySchema, TaskExistsError } from '../core/create-task.js';
 import type { Orchestrator } from '../core/orchestrator.js';
 import { loadTasks } from '../core/tasks.js';
 import type { SqliteStore } from '../store/sqlite.js';
@@ -44,6 +45,24 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
   app.get('/tasks', async () => {
     const tasks = loadTasks(options.config.demoTasksDir);
     return tasks.map(({ id, title, spec }) => ({ id, title, spec }));
+  });
+
+  app.post('/tasks', async (request, reply) => {
+    const parsed = createTaskBodySchema.safeParse(request.body);
+    if (!parsed.success) {
+      const message = parsed.error.issues[0]?.message ?? 'Invalid request body';
+      return reply.code(400).send({ error: message, details: parsed.error.flatten() });
+    }
+
+    try {
+      return reply.code(201).send(createTask(options.config.demoTasksDir, parsed.data));
+    } catch (error) {
+      if (error instanceof TaskExistsError) {
+        return reply.code(409).send({ error: error.message });
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      return reply.code(500).send({ error: `Could not create the task: ${message}` });
+    }
   });
 
   app.get('/runs', async () => {

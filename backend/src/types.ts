@@ -28,6 +28,26 @@ export interface Task {
   readonly spec: string;
 }
 
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | readonly JsonValue[]
+  | { readonly [key: string]: JsonValue };
+
+export interface TaskExample {
+  readonly input: JsonValue;
+  readonly output: JsonValue;
+}
+
+export interface CreateTaskBody {
+  readonly title: string;
+  readonly description: string;
+  readonly functionName: string;
+  readonly examples: readonly TaskExample[];
+}
+
 export interface Finding {
   readonly hunter: HunterKind;
   readonly description: string;
