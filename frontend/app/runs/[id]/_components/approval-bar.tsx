@@ -47,6 +47,7 @@ export function ApprovalBar({
     },
     onSuccess: async (): Promise<void> => {
       await queryClient.invalidateQueries({ queryKey: ['run', runId] });
+      await queryClient.invalidateQueries({ queryKey: ['runs'] });
     },
   });
 
@@ -58,6 +59,7 @@ export function ApprovalBar({
       setDialogOpen(false);
       setComment('');
       await queryClient.invalidateQueries({ queryKey: ['run', runId] });
+      await queryClient.invalidateQueries({ queryKey: ['runs'] });
     },
   });
 

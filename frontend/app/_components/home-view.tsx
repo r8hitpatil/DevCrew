@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
 import { isFinished, isReplayable } from '@/lib/run/history';
 import type { RunMode, RunSummary, StartRunBody, Task } from '@/lib/types';
@@ -34,6 +34,7 @@ function hasActiveRun(runs: readonly RunSummary[] | undefined): boolean {
 
 export function HomeView(): React.ReactElement {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [chosenTaskId, setChosenTaskId] = useState<string | null>(null);
   const [mode, setMode] = useState<RunMode>('live');
   const [chosenSourceRunId, setChosenSourceRunId] = useState<string | null>(null);
@@ -52,6 +53,7 @@ export function HomeView(): React.ReactElement {
   const startMutation = useMutation({
     mutationFn: (body: StartRunBody) => api.startRun(body),
     onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ['runs'] });
       router.push(`/runs/${result.runId}`);
     },
   });
