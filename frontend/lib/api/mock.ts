@@ -22,27 +22,27 @@ const MOCK_TASKS: readonly Task[] = [
 ];
 
 const MOCK_DIFF = [
-  'diff --git a/src/slugify.ts b/src/slugify.ts',
+  'diff --git a/src/slugify.js b/src/slugify.js',
   'new file mode 100644',
   'index 0000000..a1b2c3d',
   '--- /dev/null',
-  '+++ b/src/slugify.ts',
+  '+++ b/src/slugify.js',
   '@@ -0,0 +1,8 @@',
-  '+export function slugify(input: string): string {',
-  '+  return input',
+  '+export function slugify(input) {',
+  '+  return String(input)',
   '+    .trim()',
   '+    .toLowerCase()',
   '+    .replace(/[^a-z0-9]+/g, "-")',
   '+    .replace(/^-+|-+$/g, "");',
   '+}',
-  'diff --git a/src/slugify.test.ts b/src/slugify.test.ts',
+  'diff --git a/tests/extra/slugify.test.js b/tests/extra/slugify.test.js',
   'new file mode 100644',
   'index 0000000..e4f5a6b',
   '--- /dev/null',
-  '+++ b/src/slugify.test.ts',
+  '+++ b/tests/extra/slugify.test.js',
   '@@ -0,0 +1,6 @@',
   '+import assert from "node:assert/strict";',
-  '+import { slugify } from "./slugify";',
+  '+import { slugify } from "../../src/slugify.js";',
   '+',
   '+assert.equal(slugify("  Hello, World!  "), "hello-world");',
   '+assert.equal(slugify("already-slug"), "already-slug");',
@@ -64,7 +64,7 @@ const MOCK_FINDINGS: readonly Finding[] = [
 
 const MOCK_PLAN: readonly string[] = [
   'Write unit tests for slugify edge cases',
-  'Implement slugify helper in src/slugify.ts',
+  'Implement slugify helper in src/slugify.js',
   'Run test suite and review findings',
 ];
 
@@ -106,9 +106,9 @@ function makeEvent(
   } as RunEvent;
 }
 
-function emitEvent(run: MockRunState, event: RunEvent): void {
+function emitEvent(run: MockRunState, event: RunEvent, updateStatus = true): void {
   run.events.push(event);
-  if (event.type === 'status.changed') {
+  if (event.type === 'status.changed' && updateStatus) {
     run.status = event.data.status;
   } else if (event.type === 'tests.finished') {
     run.testOutput = event.data.output;
@@ -183,7 +183,7 @@ function createSavedRun(
     createdAt,
     plan: MOCK_PLAN,
     diff: MOCK_DIFF,
-    testOutput: 'PASS src/slugify.test.ts (3 tests)',
+    testOutput: 'PASS tests/acceptance/slugify.test.js (3 tests)',
     findings: MOCK_FINDINGS,
     events: [],
     subscribers: new Set(),
@@ -191,6 +191,7 @@ function createSavedRun(
   };
 
   run.events.push(
+    makeEvent(run, 'status.changed', null, { status: 'queued' }),
     makeEvent(run, 'status.changed', null, { status: 'planning' }),
     makeEvent(run, 'agent.started', 'lead_plan', { role: 'lead_plan' }),
     makeEvent(run, 'agent.finished', 'lead_plan', {
@@ -203,7 +204,13 @@ function createSavedRun(
 
   if (includeFailure) {
     run.events.push(
-      makeEvent(run, 'tests.finished', 'test_writer', {
+      makeEvent(run, 'status.changed', null, { status: 'coding' }),
+      makeEvent(run, 'agent.tool_called', 'coder', {
+        tool: 'write_file',
+        path: 'src/slugify.js',
+      }),
+      makeEvent(run, 'status.changed', null, { status: 'verifying' }),
+      makeEvent(run, 'tests.finished', null, {
         passed: false,
         output: 'FAIL expected "hello-world", received "hello--world"',
         attempt: 1,
@@ -215,12 +222,12 @@ function createSavedRun(
     makeEvent(run, 'status.changed', null, { status: 'coding' }),
     makeEvent(run, 'agent.tool_called', 'coder', {
       tool: 'write_file',
-      path: 'src/slugify.ts',
+      path: 'src/slugify.js',
     }),
     makeEvent(run, 'status.changed', null, { status: 'verifying' }),
-    makeEvent(run, 'tests.finished', 'coder', {
+    makeEvent(run, 'tests.finished', null, {
       passed: true,
-      output: 'PASS src/slugify.test.ts (3 tests)',
+      output: 'PASS tests/acceptance/slugify.test.js (3 tests)',
       attempt: includeFailure ? 2 : 1,
     }),
     makeEvent(run, 'status.changed', null, { status: 'reviewing' }),
@@ -258,7 +265,6 @@ export function createMockApi(): DevCrewApi {
   let nextId = 1;
 
   function scheduleLiveRound(run: MockRunState, isRoundTwo: boolean): void {
-    const firstAttempt = isRoundTwo ? 1 : 1;
     scheduleSteps(run, [
       {
         delayMs: 250,
@@ -285,22 +291,23 @@ export function createMockApi(): DevCrewApi {
       {
         delayMs: 500,
         action: (): void => {
-          emitEvent(
-            run,
-            makeEvent(run, 'tests.finished', 'test_writer', {
-              passed: false,
-              output: isRoundTwo
-                ? 'FAIL expected accented input to normalize'
-                : 'FAIL expected "hello-world", received "hello--world"',
-              attempt: firstAttempt,
-            }),
-          );
           emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'coding' }));
           emitEvent(
             run,
             makeEvent(run, 'agent.tool_called', 'coder', {
               tool: 'write_file',
-              path: 'src/slugify.ts',
+              path: 'src/slugify.js',
+            }),
+          );
+          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'verifying' }));
+          emitEvent(
+            run,
+            makeEvent(run, 'tests.finished', null, {
+              passed: false,
+              output: isRoundTwo
+                ? 'FAIL expected accented input to normalize'
+                : 'FAIL expected "hello-world", received "hello--world"',
+              attempt: 1,
             }),
           );
         },
@@ -309,12 +316,20 @@ export function createMockApi(): DevCrewApi {
         delayMs: 550,
         action: (): void => {
           run.diff = MOCK_DIFF;
+          emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'coding' }));
+          emitEvent(
+            run,
+            makeEvent(run, 'agent.tool_called', 'coder', {
+              tool: 'write_file',
+              path: 'src/slugify.js',
+            }),
+          );
           emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'verifying' }));
           emitEvent(
             run,
-            makeEvent(run, 'tests.finished', 'coder', {
+            makeEvent(run, 'tests.finished', null, {
               passed: true,
-              output: 'PASS src/slugify.test.ts (3 tests)',
+              output: 'PASS tests/acceptance/slugify.test.js (3 tests)',
               attempt: 2,
             }),
           );
@@ -393,9 +408,7 @@ export function createMockApi(): DevCrewApi {
         };
         runs.set(id, replayRun);
 
-        const sourceEvents = source.events.filter(
-          (event) => !(event.type === 'status.changed' && event.data.status === 'merged'),
-        );
+        const sourceEvents = source.events;
 
         scheduleSteps(
           replayRun,
@@ -404,6 +417,7 @@ export function createMockApi(): DevCrewApi {
             action: (): void => {
               const isLast = index === sourceEvents.length - 1;
               if (isLast) {
+                replayRun.status = source.status;
                 replayRun.plan = source.plan;
                 replayRun.diff = source.diff;
                 replayRun.testOutput = source.testOutput;
@@ -412,6 +426,7 @@ export function createMockApi(): DevCrewApi {
               emitEvent(
                 replayRun,
                 makeEvent(replayRun, sourceEvent.type, sourceEvent.agent, sourceEvent.data),
+                isLast,
               );
             },
           })),
@@ -438,6 +453,7 @@ export function createMockApi(): DevCrewApi {
         timers: [],
       };
       runs.set(id, liveRun);
+      emitEvent(liveRun, makeEvent(liveRun, 'status.changed', null, { status: 'queued' }));
       scheduleLiveRound(liveRun, false);
       return { runId: id };
     },
@@ -481,6 +497,7 @@ export function createMockApi(): DevCrewApi {
         throw new ApiError(400, 'Rejection comment is required');
       }
       run.round += 1;
+      emitEvent(run, makeEvent(run, 'status.changed', null, { status: 'planning' }));
       scheduleLiveRound(run, true);
       return { status: 'planning' };
     },
