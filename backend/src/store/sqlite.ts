@@ -10,6 +10,7 @@ import type {
   RunMode,
   RunRecord,
   RunStatus,
+  RunSummary,
 } from '../types.js';
 
 interface RunRow {
@@ -57,6 +58,28 @@ export interface UpdateRunPatch {
   readonly findings?: readonly Finding[];
   readonly rejectionComment?: string | null;
   readonly round?: number;
+}
+
+interface RunSummaryRow {
+  readonly id: string;
+  readonly task_id: string;
+  readonly mode: RunMode;
+  readonly status: RunStatus;
+  readonly round: number;
+  readonly failed_test_runs: number;
+  readonly created_at: string;
+}
+
+function mapRunSummaryRow(row: RunSummaryRow): RunSummary {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    mode: row.mode,
+    status: row.status,
+    round: row.round,
+    failedTestRuns: row.failed_test_runs,
+    createdAt: row.created_at,
+  };
 }
 
 function mapRunRow(row: RunRow): RunRecord {
@@ -173,6 +196,22 @@ export class SqliteStore {
   listRuns(): RunRecord[] {
     const rows = this.db.prepare('SELECT * FROM runs ORDER BY created_at DESC').all() as RunRow[];
     return rows.map(mapRunRow);
+  }
+
+  listRunSummaries(limit = 50): RunSummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.id, r.task_id, r.mode, r.status, r.round, r.created_at,
+           (SELECT COUNT(*) FROM events e
+            WHERE e.run_id = r.id
+              AND e.type = 'tests.finished'
+              AND json_extract(e.data_json, '$.passed') = 0) AS failed_test_runs
+         FROM runs r
+         ORDER BY r.created_at DESC
+         LIMIT ?`,
+      )
+      .all(limit) as RunSummaryRow[];
+    return rows.map(mapRunSummaryRow);
   }
 
   listIncompleteRuns(): RunRecord[] {

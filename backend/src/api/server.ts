@@ -7,10 +7,15 @@ import { loadTasks } from '../core/tasks.js';
 import type { SqliteStore } from '../store/sqlite.js';
 import { toRunResponse, type RunEvent } from '../types.js';
 
-const startRunBodySchema = z.object({
-  taskId: z.string().min(1),
-  mode: z.enum(['live', 'replay']),
-});
+const startRunBodySchema = z
+  .object({
+    taskId: z.string().min(1),
+    mode: z.enum(['live', 'replay']),
+    sourceRunId: z.string().min(1).optional(),
+  })
+  .refine((data) => !(data.mode === 'live' && data.sourceRunId !== undefined), {
+    message: 'sourceRunId is only allowed in replay mode',
+  });
 
 const rejectRunBodySchema = z.object({
   comment: z.string().min(1),
@@ -41,6 +46,10 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
     return tasks.map(({ id, title, spec }) => ({ id, title, spec }));
   });
 
+  app.get('/runs', async () => {
+    return options.store.listRunSummaries(50);
+  });
+
   app.post('/runs', async (request, reply) => {
     const parsed = startRunBodySchema.safeParse(request.body);
     if (!parsed.success) {
@@ -48,7 +57,11 @@ export async function buildServer(options: BuildServerOptions): Promise<FastifyI
     }
 
     try {
-      const record = options.orchestrator.startRun(parsed.data.taskId, parsed.data.mode);
+      const record = options.orchestrator.startRun(
+        parsed.data.taskId,
+        parsed.data.mode,
+        parsed.data.sourceRunId,
+      );
       return reply.code(201).send({ runId: record.id });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

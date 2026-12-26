@@ -63,9 +63,20 @@ export interface RunResponse {
   readonly findings: readonly Finding[];
 }
 
+export interface RunSummary {
+  readonly id: string;
+  readonly taskId: string;
+  readonly mode: RunMode;
+  readonly status: RunStatus;
+  readonly round: number;
+  readonly failedTestRuns: number;
+  readonly createdAt: string;
+}
+
 export interface StartRunBody {
   readonly taskId: string;
   readonly mode: RunMode;
+  readonly sourceRunId?: string;
 }
 
 export interface RejectRunBody {
