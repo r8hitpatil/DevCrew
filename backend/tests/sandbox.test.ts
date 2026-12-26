@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { buildDockerArgs, discoverTestFiles, DockerTestRunner } from '../src/sandbox/runner.js';
+
+function isDockerReady(): boolean {
+  try {
+    execFileSync('docker', ['image', 'inspect', 'node:24-alpine'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 test('buildDockerArgs enforces network none, read-only mount, memory, cpu, and pids limits', () => {
   const args = buildDockerArgs({
@@ -64,3 +74,58 @@ test('DockerTestRunner reports error cleanly when no test files exist', async ()
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('DockerTestRunner runs good, bad, and infinite-loop solutions in Docker', { skip: !isDockerReady() }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devcrew-docker-int-'));
+  const runner = new DockerTestRunner({
+    image: 'node:24-alpine',
+    memoryLimit: '256m',
+    cpuLimit: '1',
+    defaultTimeoutMs: 3000,
+  });
+
+  try {
+    const writeCase = (name: string, srcCode: string): string => {
+      const dir = path.join(root, name);
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'tests', 'acceptance'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module' }));
+      fs.writeFileSync(path.join(dir, 'src', 'slugify.js'), srcCode);
+      fs.writeFileSync(
+        path.join(dir, 'tests', 'acceptance', 'slugify.test.js'),
+        [
+          "import assert from 'node:assert/strict';",
+          "import test from 'node:test';",
+          "import { slugify } from '../../src/slugify.js';",
+          "test('basic slugify', () => {",
+          "  assert.equal(slugify('Hello World'), 'hello-world');",
+          "  assert.equal(slugify('  Clean, URLs!! 2026---'), 'clean-urls-2026');",
+          "  assert.equal(slugify('   '), '');",
+          '});',
+        ].join('\n'),
+      );
+      return dir;
+    };
+
+    const goodDir = writeCase(
+      'good',
+      "export function slugify(text) { return String(text).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }\n",
+    );
+    const goodResult = await runner.runTests({ workspaceDir: goodDir });
+    assert.equal(goodResult.passed, true, `Expected good solution to pass, got:\n${goodResult.output}`);
+    assert.equal(goodResult.timedOut, false);
+
+    const badDir = writeCase('bad', 'export function slugify() { return ""; }\n');
+    const badResult = await runner.runTests({ workspaceDir: badDir });
+    assert.equal(badResult.passed, false);
+    assert.equal(badResult.timedOut, false);
+
+    const loopDir = writeCase('loop', 'export function slugify() { while (true) {} }\n');
+    const loopResult = await runner.runTests({ workspaceDir: loopDir, timeoutMs: 2500 });
+    assert.equal(loopResult.passed, false);
+    assert.equal(loopResult.timedOut, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
